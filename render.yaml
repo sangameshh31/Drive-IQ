@@ -3,15 +3,26 @@ services:
     name: driveiq-api
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt
+    buildCommand: pip install -r requirements-backend.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      # Pin Python: without this Render picks its newest default,
+      # which several pinned ML packages do not support yet.
+      - key: PYTHON_VERSION
+        value: 3.12.7
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
         value: gemini-flash-latest
       - key: DRIVEIQ_DEMO_MODE
         value: "true"
+      - key: DRIVEIQ_EMBEDDING_PROVIDER
+        value: gemini
       - key: CORS_ORIGINS
         sync: false
+      # Keep thread pools small on the 512 MB free instance.
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: TOKENIZERS_PARALLELISM
+        value: "false"

@@ -106,6 +106,42 @@ def validate_indian_plate(text: str) -> dict[str, Any]:
     }
 
 
+def _easyocr_available() -> bool:
+    try:
+        import easyocr  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def _gemini_plate_text(data: bytes) -> str:
+    """Read a plate with Gemini vision.
+
+    Used where EasyOCR/PyTorch is not installed (Render free tier,
+    512 MB RAM). The Gemini key stays on the backend.
+    """
+    from app.config import get_settings
+
+    settings = get_settings()
+    if not settings.gemini_configured:
+        raise RuntimeError("Gemini OCR needs GEMINI_API_KEY configured on the backend.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=settings.resolved_gemini_api_key)
+    resp = client.models.generate_content(
+        model=settings.gemini_model or "gemini-flash-latest",
+        contents=[
+            types.Part.from_bytes(data=data, mime_type="image/jpeg"),
+            "Read the vehicle number plate in this image. Reply with only "
+            "the plate characters, uppercase, no spaces or punctuation. "
+            "If no plate is visible, reply with exactly: NONE",
+        ],
+    )
+    text = normalize_plate_text(getattr(resp, "text", "") or "")
+    return "" if text == "NONE" else text
+
+
 class PlateOCR:
     def __init__(self) -> None:
         self._reader = None
@@ -151,6 +187,25 @@ class PlateOCR:
             variants.append(("plate_crop_otsu", crop_otsu))
         variants.append(("threshold_full", prep.thresh))
         variants.append(("original", prep.original_bgr))
+
+        if not _easyocr_available():
+            # Deployed backend: no EasyOCR/PyTorch, use Gemini vision.
+            try:
+                text = _gemini_plate_text(data)
+                if len(text) >= 4:
+                    candidates.append(
+                        {
+                            "text": text,
+                            # Gemini does not return a calibrated OCR
+                            # confidence; 0.0 means "not reported".
+                            "confidence": 0.0,
+                            "source": "gemini_vision",
+                            "normalized": text,
+                        }
+                    )
+            except Exception as e:
+                errors.append(f"gemini_vision: {type(e).__name__}")
+            variants = []
 
         seen = set()
         for name, img in variants:
