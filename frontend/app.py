@@ -1163,6 +1163,9 @@ def page_diagnostics():
             st.error(err)
         else:
             st.session_state['last_diag'] = resp.get('analysis')
+            # The vehicle model/status panel renders above the form, so rerun
+            # once to refresh it with the result just stored in session state.
+            st.rerun()
 
     analysis = st.session_state.get('last_diag')
     if analysis:

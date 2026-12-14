@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.ai.rag import get_index, ingest_pdf
 from app.config import get_settings
@@ -46,7 +47,11 @@ async def upload_document(file: UploadFile = File(...)) -> dict[str, Any]:
     dest.write_bytes(content)
 
     try:
-        result = ingest_pdf(dest, doc_id=doc_id, document_name=original_name)
+        # PDF extraction and embedding calls are synchronous and may be slow.
+        # Run ingestion in the threadpool so /health remains responsive.
+        result = await run_in_threadpool(
+            ingest_pdf, dest, doc_id=doc_id, document_name=original_name
+        )
         record = {
             "id": doc_id,
             "filename": stored_name,

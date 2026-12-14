@@ -4,6 +4,7 @@ import base64
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.database.db import log_event
@@ -41,7 +42,10 @@ async def scan_plate(file: UploadFile = File(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Image too large. Max size is {settings.ocr_max_image_mb} MB.")
 
     try:
-        result = get_ocr().scan_bytes(data, image_name=name)
+        # OCR preprocessing and the Gemini vision call are synchronous and can
+        # take tens of seconds. Keep them off the event loop so Render health
+        # checks continue to succeed while a scan is running.
+        result = await run_in_threadpool(get_ocr().scan_bytes, data, name)
     except Exception as e:
         log_event("ocr_scan", "error", f"{type(e).__name__}: {e}")
         raise HTTPException(status_code=422, detail=f"OCR failed: {e}")

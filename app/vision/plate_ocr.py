@@ -128,11 +128,40 @@ def _gemini_plate_text(data: bytes) -> str:
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=settings.resolved_gemini_api_key)
+    # Normalize uploads to a bounded JPEG. This gives Gemini the correct MIME
+    # type (uploads may be PNG/BMP/WEBP) and avoids sending oversized images.
+    image_data = data
+    mime_type = "image/jpeg"
+    try:
+        import io
+
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as image:
+            image = image.convert("RGB")
+            image.thumbnail((1600, 1600))
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=85, optimize=True)
+            image_data = buffer.getvalue()
+    except Exception:
+        # The caller has already decoded the image with OpenCV. If Pillow
+        # cannot normalize it, preserve the original bytes and best-effort
+        # MIME type rather than failing OCR outright.
+        if data.startswith(b"\x89PNG"):
+            mime_type = "image/png"
+        elif data.startswith(b"RIFF"):
+            mime_type = "image/webp"
+        elif data.startswith(b"BM"):
+            mime_type = "image/bmp"
+
+    client = genai.Client(
+        api_key=settings.resolved_gemini_api_key,
+        http_options=types.HttpOptions(timeout=60_000),
+    )
     resp = client.models.generate_content(
         model=settings.gemini_model or "gemini-flash-latest",
         contents=[
-            types.Part.from_bytes(data=data, mime_type="image/jpeg"),
+            types.Part.from_bytes(data=image_data, mime_type=mime_type),
             "Read the vehicle number plate in this image. Reply with only "
             "the plate characters, uppercase, no spaces or punctuation. "
             "If no plate is visible, reply with exactly: NONE",
